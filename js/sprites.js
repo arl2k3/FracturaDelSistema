@@ -137,8 +137,11 @@ const Sprites = {
       px(ctx, hx + headR, hy, 2, 1, pal.hairL);
     }
 
-    // flash blanco al recibir daño
-    if (anim.flashWhite) {
+    // flash blanco al recibir daño / tint magenta en iFrames (glitch)
+    if (anim.flashMagenta) {
+      ctx.globalAlpha = 0.55;
+      px(ctx, hx - headR, hy - 5, headR * 2 + 4, headR * 2 + torsoH + legH + 6, C.magenta);
+    } else if (anim.flashWhite) {
       ctx.globalAlpha = 0.7;
       px(ctx, hx - headR, hy - 5, headR * 2 + 4, headR * 2 + torsoH + legH + 6, '#fff');
     }
@@ -244,17 +247,17 @@ const Backdrop = {
     g.addColorStop(0, meta.bg[0]); g.addColorStop(0.55, meta.bg[1]); g.addColorStop(1, meta.bg[2]);
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
-    // estrellas / pixeles de datos
+    // estrellas / pixeles de datos (capa lejana)
     for (const s of this.stars) {
       ctx.globalAlpha = 0.3 + Math.abs(Math.sin(t * 2 + s.b * 9)) * 0.4;
-      px(ctx, (s.x - camX * 0.1) % W, s.y, 1, 1, meta.accent);
+      px(ctx, (s.x - camX * 0.08) % W, s.y, 1, 1, meta.accent);
     }
     ctx.globalAlpha = 1;
 
-    // torres de datos lejanas (parallax)
-    this._towers(ctx, camX * 0.2, H, '#0a1130', 40, 8, meta.accent, t, 0.15);
-    this._towers(ctx, camX * 0.4, H, '#0c1838', 64, 14, meta.accent, t, 0.3);
-    this._towers(ctx, camX * 0.6, H, '#101f44', 90, 20, meta.accent, t, 0.5);
+    // torres de datos (parallax: lejos 0.12 → medio 0.35 → cerca 0.55)
+    this._towers(ctx, camX * 0.12, H, '#080e28', 40, 8, meta.accent, t, 0.12);
+    this._towers(ctx, camX * 0.35, H, '#0c1838', 64, 14, meta.accent, t, 0.28);
+    this._towers(ctx, camX * 0.55, H, '#12224c', 90, 20, meta.accent, t, 0.48);
 
     // niebla
     ctx.fillStyle = meta.fog;

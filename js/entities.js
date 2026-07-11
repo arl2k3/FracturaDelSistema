@@ -81,11 +81,10 @@ class Player {
     this.scene = scene;
     this.char = char; // 'M' | 'Q'
     this.x = x; this.y = y;
-    this.w = char === 'M' ? 10 : 9;
-    this.h = char === 'M' ? 26 : 20;
     this.vx = 0; this.vy = 0;
     this.facing = 1;
     this.onGround = false;
+    this.prevGround = false;
     this.maxHp = 6; this.hp = 6;
     this.energy = 0; this.maxEnergy = 100;
     this.coyote = 0; this.jumpBuf = 0; this.jumps = 0; this.maxJumps = 2;
@@ -100,6 +99,32 @@ class Player {
     this.rewinding = 0; this.rewindCD = 0; this.history = [];
     this.dead = false; this.deathT = 0;
     this.spawnX = x; this.spawnY = y;
+    this.setPlayerStats(char);
+  }
+
+  /** Perfiles de peso / friccion: LORD-M pesado, LORD-Q agil y preciso. */
+  setPlayerStats(characterType) {
+    const type = (characterType === 'LORD-M' || characterType === 'M') ? 'M' : 'Q';
+    this.char = type;
+    if (type === 'M') {
+      this.w = 10; this.h = 26;
+      this.accel = 0.72;       // arranque pesado (alta aceleracion)
+      this.maxSpd = 2.45;
+      this.fric = 0.28;        // frena lento = inercia
+      this.airAccel = 0.22;    // poco control aereo
+      this.gravMul = 1.0;
+      this.jumpForce = -8.6;
+      this.djumpForce = -7.2;
+    } else {
+      this.w = 9; this.h = 20;
+      this.accel = 0.58;
+      this.maxSpd = 2.6;
+      this.fric = 0.68;        // frena rapido = preciso
+      this.airAccel = 0.52;    // control aereo alto
+      this.gravMul = 0.88;     // gravedad ligeramente menor
+      this.jumpForce = -7.8;
+      this.djumpForce = -7.0;
+    }
   }
 
   rect() { return { x: this.x, y: this.y, w: this.w, h: this.h }; }
@@ -124,6 +149,7 @@ class Player {
     }
   }
   resolveY(dy) {
+    const impactVy = this.vy;
     this.y += dy * CONFIG.SPEED;
     const T = CONFIG.TILE;
     const r = this.rect();
@@ -138,32 +164,39 @@ class Player {
         }
       }
     }
-    if (landed) { this.onGround = true; this.jumps = 0; this.coyote = 0.1; }
+    if (landed) {
+      this.onGround = true; this.jumps = 0; this.coyote = CONFIG.COYOTE_TIME;
+      if (impactVy > CONFIG.HARD_LAND_VY) {
+        this.scene.triggerScreenShake(Math.min(8, 2 + (impactVy - CONFIG.HARD_LAND_VY) * 0.8));
+      }
+    }
   }
 
   hurt(dmg, fromX) {
     if (this.invuln > 0 || this.liquid > 0 || this.dashTime > 0 || this.dead) return;
     this.hp -= dmg;
-    this.invuln = 0.9; this.flash = 0.3;
+    this.invuln = CONFIG.INVULN_TIME; this.flash = 0.3;
     this.vx = U.sign(this.x + this.w / 2 - fromX) * 3;
     this.vy = -3;
     Audio2.sfx('hurt');
-    this.scene.addShake(5);
+    this.scene.triggerScreenShake(5);
     FX.pulseGlitch(0.3);
-    this.scene.particles.burst(this.center().x, this.center().y, 10, { color: C.red, spMax: 2.5, life: 0.5, glow: true, size: 1 });
+    this.scene.particles.burst(this.center().x, this.center().y, 10, { color: C.magenta, spMax: 2.5, life: 0.5, glow: true, size: 1 });
     if (this.hp <= 0) this.die();
   }
   die() {
     if (this.dead) return;
     this.dead = true; this.deathT = 0;
+    Audio2.stopCrit();
     Audio2.sfx('death');
-    FX.doFlash('#ff2b3e', 0.5); FX.pulseGlitch(0.8); this.scene.addShake(10);
+    FX.doFlash('#ff2b3e', 0.5); FX.pulseGlitch(0.8); this.scene.triggerScreenShake(10);
     this.scene.particles.burst(this.center().x, this.center().y, 30, { color: this.char === 'M' ? C.cyan : C.green, spMax: 3.5, life: 0.9, glow: true, size: 2, grav: 0.05 });
   }
 
   update(dt) {
     this.animT += dt * CONFIG.SPEED;
-    if (this.dead) { this.deathT += dt; this.vy = U.clamp(this.vy + CONFIG.GRAVITY, -9, 9); this.resolveY(this.vy); return; }
+    if (this.dead) { this.deathT += dt; this.vy = U.clamp(this.vy + CONFIG.GRAVITY * this.gravMul, -9, 9); this.resolveY(this.vy); return; }
+    if (this.scene.game && this.scene.game.inputLocked) return;
 
     this.invuln = Math.max(0, this.invuln - dt);
     this.flash = Math.max(0, this.flash - dt);
@@ -185,6 +218,7 @@ class Player {
 
     if (this.rewinding > 0) { this._rewindStep(dt); return; }
 
+    this.prevGround = this.onGround;
     this.onGround = false;
     if (this.char === 'M') this._updateM(dt);
     else this._updateQ(dt);
@@ -197,20 +231,52 @@ class Player {
 
   _tryJump(force) {
     // Compensa el escalado de SPEED para conservar la ALTURA del salto
-    // (sube mas lento y flotante, pero alcanza las mismas plataformas).
     this.vy = force / Math.sqrt(CONFIG.SPEED);
     this.jumps++;
     this.onGround = false;
-    if (this.jumps === 1) { Audio2.sfx('jump'); this.scene.particles.burst(this.x + this.w / 2, this.y + this.h, 6, { color: '#9fd6ff', spMax: 1.5, life: 0.3, size: 1 }); }
-    else { Audio2.sfx('djump'); this.scene.particles.burst(this.x + this.w / 2, this.y + this.h, 10, { color: this.char === 'M' ? C.cyan : C.green, spMax: 2, life: 0.4, glow: true, size: 1 }); }
+    const cx = this.x + this.w / 2, fy = this.y + this.h;
+    if (this.jumps === 1) {
+      Audio2.sfx('jump');
+      // chispas cian hacia abajo (impulso)
+      for (let i = 0; i < 8; i++) {
+        this.scene.particles.spawn({
+          x: cx + U.rand(-3, 3), y: fy,
+          vx: U.rand(-0.9, 0.9), vy: U.rand(0.6, 2.4),
+          life: 0.28, max: 0.28, color: C.cyan, size: 1, glow: true,
+        });
+      }
+    } else {
+      Audio2.sfx('djump');
+      for (let i = 0; i < 10; i++) {
+        this.scene.particles.spawn({
+          x: cx + U.rand(-4, 4), y: fy,
+          vx: U.rand(-1.2, 1.2), vy: U.rand(0.4, 2.2),
+          life: 0.35, max: 0.35, color: this.char === 'M' ? C.cyan : C.green, size: 1, glow: true,
+        });
+      }
+    }
   }
 
-  _horizontal(dt, accel, maxSpd, fric) {
+  _horizontal() {
     let dir = 0;
     if (Input.down('left')) dir = -1;
     if (Input.down('right')) dir = 1;
-    if (dir !== 0) { this.vx = U.approach(this.vx, dir * maxSpd, accel); this.facing = dir; }
+    const accel = this.prevGround ? this.accel : this.airAccel;
+    const fric = this.prevGround ? this.fric : this.airAccel * 0.45;
+    if (dir !== 0) { this.vx = U.approach(this.vx, dir * this.maxSpd, accel); this.facing = dir; }
     else this.vx = U.approach(this.vx, 0, fric);
+  }
+
+  _emitRunTrail() {
+    if (!this.onGround || Math.abs(this.vx) < CONFIG.RUN_TRAIL_SPEED) return;
+    if (Math.random() > 0.4) return;
+    this.scene.particles.spawn({
+      x: this.x + this.w / 2 - this.facing * 2,
+      y: this.y + this.h - 1,
+      vx: -this.facing * U.rand(0.1, 0.45),
+      vy: U.rand(-0.25, 0.05),
+      life: 0.22, max: 0.22, color: C.cyan, size: 1, glow: false,
+    });
   }
 
   // ---------------- LORD-M ----------------
@@ -222,7 +288,6 @@ class Player {
       this.invuln = Math.max(this.invuln, 0.05);
       if (Math.random() < 0.9)
         this.scene.particles.spawn({ x: this.x + this.w / 2 - this.facing * 4, y: U.rand(this.y + 4, this.y + this.h - 4), vx: -this.facing * U.rand(0.5, 1.5), vy: U.rand(-0.5, 0.5), life: 0.3, max: 0.3, color: U.rand(0, 1) < 0.5 ? C.cyan : '#fff', size: 1, glow: true });
-      // romper puertas blindadas
       this._breakAhead();
       this.resolveX(this.vx);
       this.state = 'dash';
@@ -230,58 +295,53 @@ class Player {
       return;
     }
 
-    this._horizontal(dt, 0.6, 2.6 - this.recoil * 0, 0.45);
-    if (this.recoil !== 0) this.vx += this.recoil * 0.0; // recoil aplicado abajo
+    this._horizontal();
 
-    // saltos
-    if (Input.justDown('jump')) this.jumpBuf = 0.12;
-    const canJump = this.onGround || this.coyote > 0;
-    if (this.jumpBuf > 0 && (canJump || this.jumps < this.maxJumps)) {
-      if (canJump && this.jumps === 0) this._tryJump(-8.4);
-      else if (this.jumps < this.maxJumps) this._tryJump(-7.4);
+    if (Input.justDown('jump')) this.jumpBuf = CONFIG.JUMP_BUFFER;
+    const canGroundJump = this.prevGround || this.coyote > 0;
+    if (this.jumpBuf > 0 && canGroundJump && this.jumps === 0) {
+      this._tryJump(this.jumpForce);
+      this.jumpBuf = 0;
+    } else if (Input.justDown('jump') && !canGroundJump && this.jumps < this.maxJumps) {
+      this._tryJump(this.djumpForce);
       this.jumpBuf = 0;
     }
     if (Input.justUp('jump') && this.vy < -3) this.vy = -3;
 
-    // dash de cortocircuito
     if (Input.justDown('dash') && this.dashCD <= 0) {
       this.dashTime = 0.16; this.dashCD = 0.5;
-      Audio2.sfx('dash'); FX.pulseGlitch(0.15); this.scene.addShake(2);
+      Audio2.sfx('dash'); FX.pulseGlitch(0.15); this.scene.triggerScreenShake(2);
       this.energy = Math.min(this.maxEnergy, this.energy + 6);
     }
 
-    // disparo de codigo (con retroceso)
     if (Input.justDown('shoot') && this.shootCD <= 0) {
       this.shootCD = 0.22; this.muzzle = 0.06;
       const px0 = this.x + (this.facing > 0 ? this.w + 1 : -6);
       const py0 = this.y + 8;
       this.scene.projectiles.push(new Projectile(this.scene, px0, py0, this.facing, { speed: 6, dmg: 2, color: C.cyan, from: 'player', w: 6, h: 3 }));
-      this.vx -= this.facing * 1.6; // retroceso (impulsa al jugador)
-      Audio2.sfx('shoot'); this.scene.addShake(1);
+      this.vx -= this.facing * 1.6;
+      Audio2.sfx('shoot'); this.scene.triggerScreenShake(1);
       this.energy = Math.min(this.maxEnergy, this.energy + 3);
     }
 
-    // ataque pesado (heavy)
     if (Input.justDown('special') && this.heavyTime <= 0 && this.shootCD <= 0) {
       this.heavyTime = 0.28; this.shootCD = 0.4;
-      Audio2.sfx('heavy'); this.scene.addShake(4); FX.pulseGlitch(0.1);
+      Audio2.sfx('heavy'); this.scene.triggerScreenShake(4); FX.pulseGlitch(0.1);
       this.scene.meleeHit(this.x + (this.facing > 0 ? this.w : -16), this.y, 18, this.h, 4, this.facing * 5);
       this.scene.particles.burst(this.x + this.w / 2 + this.facing * 10, this.y + this.h / 2, 14, { color: C.yellow, spMax: 3, life: 0.4, glow: true, size: 1 });
       this.energy = Math.min(this.maxEnergy, this.energy + 8);
     }
     if (this.heavyTime > 0) this.heavyTime -= dt;
 
-    // STACK OVERFLOW (ultimate)
     if (Input.justDown('ultimate') && this.energy >= this.maxEnergy) {
       this.energy = 0;
       this.scene.stackOverflow(this.center().x, this.center().y);
     }
 
-    // gravedad + movimiento
-    this.vy = U.clamp(this.vy + CONFIG.GRAVITY, -20, CONFIG.MAX_FALL);
+    this.vy = U.clamp(this.vy + CONFIG.GRAVITY * this.gravMul, -20, CONFIG.MAX_FALL);
     this.resolveX(this.vx);
     this.resolveY(this.vy);
-
+    this._emitRunTrail();
     this._setState();
   }
 
@@ -292,7 +352,7 @@ class Player {
     for (let row = Math.floor(this.y / T); row <= Math.floor((this.y + this.h - 1) / T); row++) {
       if (this.scene.tile(col, row) === 'B') {
         this.scene.setTile(col, row, '.');
-        Audio2.sfx('hit'); this.scene.addShake(3); FX.pulseGlitch(0.2);
+        Audio2.sfx('hit'); this.scene.triggerScreenShake(3); FX.pulseGlitch(0.2);
         this.scene.particles.burst(col * T + 8, row * T + 8, 16, { color: C.amber, spMax: 3, life: 0.6, glow: true, size: 2, grav: 0.1 });
       }
     }
@@ -300,7 +360,6 @@ class Player {
 
   // ---------------- LORD-Q ----------------
   _updateQ(dt) {
-    // fase liquida
     if (this.liquid > 0) {
       this.liquid -= dt;
       this.invuln = Math.max(this.invuln, 0.05);
@@ -311,7 +370,7 @@ class Player {
     if (this.slideTime > 0) {
       this.slideTime -= dt;
       this.vx = U.approach(this.vx, this.facing * 4.2, 0.3);
-      this.vy = U.clamp(this.vy + CONFIG.GRAVITY, -20, CONFIG.MAX_FALL);
+      this.vy = U.clamp(this.vy + CONFIG.GRAVITY * this.gravMul, -20, CONFIG.MAX_FALL);
       this.resolveX(this.vx); this.resolveY(this.vy);
       if (Math.random() < 0.4) this.scene.particles.spawn({ x: this.x + this.w / 2, y: this.y + this.h - 1, vx: -this.facing, vy: -0.3, life: 0.25, max: 0.25, color: '#9fd6ff', size: 1 });
       this.state = 'slide';
@@ -319,47 +378,45 @@ class Player {
       return;
     }
 
-    this._horizontal(dt, 0.5, 2.4, 0.4);
+    this._horizontal();
 
-    if (Input.justDown('jump')) this.jumpBuf = 0.12;
-    const canJump = this.onGround || this.coyote > 0;
-    if (this.jumpBuf > 0 && (canJump || this.jumps < this.maxJumps)) {
-      if (canJump && this.jumps === 0) this._tryJump(-7.8);
-      else if (this.jumps < this.maxJumps) this._tryJump(-7);
+    if (Input.justDown('jump')) this.jumpBuf = CONFIG.JUMP_BUFFER;
+    const canGroundJump = this.prevGround || this.coyote > 0;
+    if (this.jumpBuf > 0 && canGroundJump && this.jumps === 0) {
+      this._tryJump(this.jumpForce);
+      this.jumpBuf = 0;
+    } else if (Input.justDown('jump') && !canGroundJump && this.jumps < this.maxJumps) {
+      this._tryJump(this.djumpForce);
       this.jumpBuf = 0;
     }
     if (Input.justUp('jump') && this.vy < -3) this.vy = -3;
 
-    // slide
-    if (Input.justDown('dash') && this.onGround && this.slideTime <= 0) {
+    if (Input.justDown('dash') && this.prevGround && this.slideTime <= 0) {
       this.slideTime = 0.34; Audio2.sfx('dash');
     }
 
-    // fase liquida (Q/F)
     if (Input.justDown('liquid') && this.liquid <= 0 && this.liquidCD <= 0) {
-      this.liquid = 1.1; this.liquidCD = 1.6;
+      this.liquid = CONFIG.LIQUID_DUR; this.liquidCD = CONFIG.LIQUID_CD_MAX;
       Audio2.sfx('liquid'); FX.pulseGlitch(0.12);
       this.scene.particles.burst(this.center().x, this.center().y, 14, { color: C.cyan, spMax: 2, life: 0.5, glow: true, size: 1 });
     }
 
-    // escaner forense (R)
     if (Input.justDown('scan') && this.scanCD <= 0) {
-      this.scanTime = 0.5; this.scanCD = 1.2;
+      this.scanTime = 0.5; this.scanCD = CONFIG.SCAN_CD_MAX;
       Audio2.sfx('scan');
       this.scene.doScan(this.center().x, this.center().y);
     }
     if (this.scanTime > 0) this.scanTime -= dt;
 
-    // rebobinado temporal (E)
     if (Input.justDown('rewind') && this.rewindCD <= 0 && this.history.length > 30) {
-      this.rewinding = 0.7; this.rewindCD = 3;
+      this.rewinding = 0.7; this.rewindCD = CONFIG.REWIND_CD_MAX;
       Audio2.sfx('rewind'); FX.pulseGlitch(0.2);
     }
 
-    this.vy = U.clamp(this.vy + CONFIG.GRAVITY, -20, CONFIG.MAX_FALL);
+    this.vy = U.clamp(this.vy + CONFIG.GRAVITY * this.gravMul, -20, CONFIG.MAX_FALL);
     this.resolveX(this.vx);
     this.resolveY(this.vy);
-
+    this._emitRunTrail();
     this._setState();
   }
 
@@ -396,18 +453,17 @@ class Player {
     const anim = {
       state: this.dead ? 'hurt' : this.state, phase, alpha,
       flashWhite: this.flash > 0,
-      weapon: (this.char === 'M' && (this.shootCD > 0.14 || this.state === 'idle')) ? null : null,
+      flashMagenta: this.invuln > 0 && Math.floor(this.invuln * 14) % 2 === 0,
+      weapon: null,
       muzzle: this.muzzle > 0,
     };
     if (this.char === 'M') {
       anim.weapon = (this.muzzle > 0 || this.shootCD > 0.1) ? 'gun' : null;
       Sprites.drawLordM(ctx, cx, feetY, this.facing, anim);
     } else {
-      // halo de fase liquida
       if (this.liquid > 0) { ctx.shadowColor = C.cyan; ctx.shadowBlur = 8; }
       Sprites.drawLordQ(ctx, cx, feetY, this.facing, anim);
       ctx.shadowBlur = 0;
-      // anillo de escaner
       if (this.scanTime > 0) {
         const r = (0.5 - this.scanTime) * 120 + 8;
         ctx.strokeStyle = C.cyan; ctx.globalAlpha = U.clamp(this.scanTime * 2, 0, 1) * 0.8;
@@ -445,7 +501,7 @@ class Enemy {
   }
   die() {
     this.dead = true;
-    Audio2.sfx('explo'); this.scene.addShake(3); FX.pulseGlitch(0.15);
+    Audio2.sfx('explo'); this.scene.triggerScreenShake(3); FX.pulseGlitch(0.15);
     this.scene.particles.burst(this.x + this.w / 2, this.y + this.h / 2, 18, { color: this.type === 'virus' ? C.magenta : C.cyan, spMax: 3, life: 0.6, glow: true, size: 2, grav: 0.05 });
     this.scene.onEnemyKilled(this);
   }
@@ -524,12 +580,30 @@ class Enemy {
 
 /* -------------------- Memoria coleccionable -------------------- */
 class Memory {
-  constructor(x, y, id, text) { this.x = x; this.y = y; this.id = id; this.text = text; this.t = 0; this.taken = false; this.w = 10; this.h = 10; }
+  constructor(x, y, id, text) {
+    this.x = x; this.y = y; this.baseY = y;
+    this.id = id; this.text = text; this.t = 0;
+    this.taken = false; this.collecting = false; this.collectT = 0;
+    this.alpha = 1; this.w = 10; this.h = 10;
+  }
   rect() { return { x: this.x, y: this.y, w: this.w, h: this.h }; }
-  update(dt) { this.t += dt; }
+  startCollect() {
+    if (this.collecting || this.taken) return;
+    this.collecting = true; this.collectT = 0; this.baseY = this.y;
+  }
+  update(dt) {
+    this.t += dt;
+    if (this.collecting) {
+      this.collectT += dt;
+      this.y = this.baseY - this.collectT * 40;
+      this.alpha = U.clamp(1 - this.collectT / 0.3, 0, 1);
+      if (this.collectT >= 0.3) { this.taken = true; this.collecting = false; }
+    }
+  }
   draw(ctx, camX, camY) {
     if (this.taken) return;
-    const yo = Math.sin(this.t * 3) * 2;
+    const yo = this.collecting ? 0 : Math.sin(this.t * 3) * 2;
+    ctx.globalAlpha = this.alpha;
     ctx.shadowColor = C.yellow; ctx.shadowBlur = 8;
     ctx.save();
     ctx.translate(this.x + this.w / 2 - camX, this.y + this.h / 2 - camY + yo);
@@ -538,5 +612,32 @@ class Memory {
     px(ctx, -2, -2, 4, 4, '#fff');
     ctx.restore();
     ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+}
+
+/* -------------------- Señalizador holográfico (saltos de fe) -------------------- */
+class HoloMarker {
+  constructor(x, y) {
+    this.x = x; this.y = y; this.t = Math.random() * 4;
+  }
+  update(dt) { this.t += dt; }
+  draw(ctx, camX, camY) {
+    // bob yoyo + parpadeo
+    const bob = Math.sin(this.t * 3.2) * 3;
+    const blink = 0.35 + Math.abs(Math.sin(this.t * 5)) * 0.4;
+    const x = this.x - camX;
+    const y = this.y - camY + bob;
+    ctx.globalAlpha = blink;
+    ctx.shadowColor = C.cyan; ctx.shadowBlur = 8;
+    // flecha apuntando abajo
+    px(ctx, x - 1, y - 10, 3, 7, C.cyan);
+    px(ctx, x - 4, y - 4, 9, 2, C.cyan);
+    px(ctx, x - 3, y - 2, 7, 2, C.cyan);
+    px(ctx, x - 2, y, 5, 2, C.cyan);
+    px(ctx, x - 1, y + 2, 3, 2, C.cyan);
+    px(ctx, x, y + 4, 1, 2, C.cyan);
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
   }
 }
