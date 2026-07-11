@@ -56,7 +56,13 @@ function buildLevelM() {
     { col: 32, row: 5, text: 'MEMORIA 01 — "Vi el codigo bajo la ciudad. Alguien lo reescribia en silencio." — LORD-M' },
     { col: 65, row: 8, text: 'MEMORIA 02 — "Si destruyo el nucleo, el sistema sera libre. Estoy seguro. Casi seguro." — LORD-M' },
   ];
-  return { grid: g, cols, rows, enemies, memories, metaIndex: 0, char: 'M',
+  // Señalizadores en bordes de precipicio / saltos de fe
+  const markers = [
+    { col: 15, row: 10 },
+    { col: 42, row: 10 },
+    { col: 57, row: 6 },
+  ];
+  return { grid: g, cols, rows, enemies, memories, markers, metaIndex: 0, char: 'M',
     hint: 'A/D mover · SPACE saltar (x2) · SHIFT dash · J disparar · U pesado · I STACK OVERFLOW',
     objective: 'Atraviesa el distrito y alcanza el nucleo. Recoge las memorias.' };
 }
@@ -109,7 +115,13 @@ function buildLevelM2() {
     { col: 19, row: 6, text: 'MEMORIA 03 — "Los respaldos estan vivos. El sistema se defiende solo." — LORD-M' },
     { col: 79, row: 8, text: 'MEMORIA 04 — "Ya no puedo detenerme. El nucleo cae conmigo." — LORD-M' },
   ];
-  return { grid: g, cols, rows, enemies, memories, metaIndex: 1, char: 'M',
+  const markers = [
+    { col: 15, row: 12 },
+    { col: 43, row: 14 },
+    { col: 66, row: 14 },
+    { col: 85, row: 11 },
+  ];
+  return { grid: g, cols, rows, enemies, memories, markers, metaIndex: 1, char: 'M',
     hint: 'Enjambres de virus · usa DASH (SHIFT) en las puertas · I STACK OVERFLOW',
     objective: 'Desciende por los servidores de respaldo hasta el nucleo central.' };
 }
@@ -154,7 +166,12 @@ function buildLevelQ() {
     { col: 50, row: 7, text: 'MEMORIA 06 — "El Stack Overflow no borro el sistema. Lo partio en dos." — LORD-Q' },
     { col: 75, row: 9, text: 'MEMORIA 07 — "No estoy reconstruyendo el mundo. Me estoy reconstruyendo a mi." — LORD-Q' },
   ];
-  return { grid: g, cols, rows, enemies, memories, metaIndex: 3, char: 'Q',
+  const markers = [
+    { col: 25, row: 12 },
+    { col: 33, row: 13 },  // borde del pozo (saltar de fe / escaner)
+    { col: 69, row: 12 },
+  ];
+  return { grid: g, cols, rows, enemies, memories, markers, metaIndex: 3, char: 'Q',
     hint: 'SHIFT slide · F fase liquida (muros de datos) · R escaner (plataformas) · E rebobinar · SPACE doble salto',
     objective: 'Reconstruye la ruta. Usa fase liquida, escaner y rebobinado. Reune las memorias.' };
 }
@@ -216,7 +233,12 @@ function buildLevelQ2() {
     { col: 13, row: 7, text: 'MEMORIA 08 — "Cada hub guarda un eco de M. Subo y lo escucho mas claro." — LORD-Q' },
     { col: 59, row: 7, text: 'MEMORIA 09 — "No quedan dudas. El residuo que me dio vida... era el." — LORD-Q' },
   ];
-  return { grid: g, cols, rows, enemies, memories, metaIndex: 4, char: 'Q',
+  return { grid: g, cols, rows, enemies, memories, markers: [
+    { col: 8, row: 16 },
+    { col: 15, row: 13 },
+    { col: 32, row: 13 },
+    { col: 49, row: 10 },
+  ], metaIndex: 4, char: 'Q',
     hint: 'SUBE: doble salto · F fase liquida · R escaner (puntos cian) · E rebobinar si caes',
     objective: 'Asciende por los hubs cuanticos. Usa fase liquida y escaner para abrir la ruta.' };
 }
@@ -244,6 +266,7 @@ const STORY = {
     { t: 'REVELACION', s: 'LORD-Q fue creado con fragmentos residuales de la conciencia de LORD-M.', portrait: 'Q' },
     { t: 'NO SON ENEMIGOS', s: 'Son la misma entidad, separada por la fractura del Stack Overflow.', portrait: 'M' },
     { t: 'REUNIFICACION', s: 'Las dos conciencias se reunen. Neon Grid vuelve a iluminarse.', portrait: null },
-    { t: 'EQUILIBRIO RESTAURADO', s: 'Gracias por jugar — vertical slice. Pulsa ENTER para volver al menu.', portrait: null },
+    { t: 'EQUILIBRIO RESTAURADO', s: 'Gracias por jugar — vertical slice.', portrait: null },
+    { t: 'CREDITOS', s: 'Pulsa ENTER para volver al menu.', credits: true },
   ],
 };

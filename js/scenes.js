@@ -59,7 +59,7 @@ class MenuScene {
 class CutsceneScene {
   constructor(game, pages, onDone) { this.game = game; this.pages = pages; this.onDone = onDone; }
   enter() {
-    this.i = 0; this.char = 0; this.t = 0; this.done = false;
+    this.i = 0; this.char = 0; this.t = 0; this.done = false; this.leaving = false;
     this._loadPage();
   }
   _loadPage() {
@@ -72,6 +72,7 @@ class CutsceneScene {
   update(dt) {
     this.t += dt;
     const p = this.pages[this.i];
+    if (!p || this.leaving) return;
     const speed = 38;
     if (this.char < p.t.length + p.s.length) {
       this.char = Math.min(p.t.length + p.s.length, this.char + dt * speed);
@@ -80,10 +81,13 @@ class CutsceneScene {
     if (p.glitch) FX.pulseGlitch(0.02 * p.glitch);
     if (Input.justDown('start')) {
       if (this.char < p.t.length + p.s.length) { this.char = p.t.length + p.s.length; }
-      else {
+      else if (this.i + 1 >= this.pages.length) {
+        // No incrementar i (evita pages[i] undefined en draw) — salir con fade
+        this.leaving = true;
+        this.onDone();
+      } else {
         this.i++;
-        if (this.i >= this.pages.length) { this.onDone(); }
-        else this._loadPage();
+        this._loadPage();
       }
     }
   }
@@ -91,6 +95,38 @@ class CutsceneScene {
     const W = CONFIG.W, H = CONFIG.H;
     ctx.fillStyle = '#02030a'; ctx.fillRect(0, 0, W, H);
     const p = this.pages[this.i];
+    if (!p) return;
+
+    // Pantalla de creditos: LORD-Q (izq) ♥ LORD-M (der)
+    if (p.credits) {
+      drawTextGlow(ctx, 'CREDITOS', W / 2, 16, 12, C.magenta, 'center', 8);
+      const iq = this.game.img.Q3d, im = this.game.img.M3d;
+      const pw = 88, ph = 100;
+      const y = 28;
+      if (iq && iq.complete) {
+        ctx.globalAlpha = 0.95;
+        ctx.drawImage(iq, 28, y, pw, ph);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = C.green; ctx.lineWidth = 1;
+        ctx.strokeRect(28, y, pw, ph);
+      }
+      if (im && im.complete) {
+        ctx.globalAlpha = 0.95;
+        ctx.drawImage(im, W - 28 - pw, y, pw, ph);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = C.cyan; ctx.lineWidth = 1;
+        ctx.strokeRect(W - 28 - pw, y, pw, ph);
+      }
+      // corazon central
+      const pulse = 1 + Math.sin(this.t * 4) * 0.08;
+      drawTextGlow(ctx, '♥', W / 2, y + ph / 2, Math.floor(22 * pulse), C.magenta, 'center', 12);
+      drawTextGlow(ctx, 'LORD-Q', 28 + pw / 2, y + ph + 10, 8, C.green, 'center', 4);
+      drawTextGlow(ctx, 'LORD-M', W - 28 - pw / 2, y + ph + 10, 8, C.cyan, 'center', 4);
+      drawTextGlow(ctx, p.s || 'Pulsa ENTER para volver al menu.', W / 2, H - 14, 8, C.white, 'center', 3);
+      if (Math.floor(this.t * 2) % 2 === 0)
+        drawTextGlow(ctx, '▶ ENTER', W - 30, H - 10, 7, C.steel2, 'center', 0);
+      return;
+    }
 
     // retrato
     if (p.portrait) {
@@ -147,12 +183,14 @@ class GameScene {
     this.projectiles = [];
     this.enemies = [];
     this.memories = [];
+    this.markers = [];
     this.shake = 0; this.camX = 0; this.camY = 0;
     this.t = 0; this.complete = false; this.completeT = 0;
+    this._fadeStarted = false;
     this.toast = null; this.toastT = 0;
     this.bannerT = 4;
+    this.exit = null;
 
-    // spawn
     let sx = 2, sy = 2;
     for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) {
       if (this.grid[r][c] === 'S') { sx = c; sy = r; this.grid[r][c] = '.'; }
@@ -160,15 +198,16 @@ class GameScene {
     }
     this.player = new Player(this, sx * CONFIG.TILE, sy * CONFIG.TILE - 10, this.charKey);
 
-    // enemigos
     for (const e of data.enemies)
       this.enemies.push(new Enemy(this, e.type, e.col * CONFIG.TILE, e.row * CONFIG.TILE, e.opts || {}));
-    // memorias
     for (const m of data.memories)
       this.memories.push(new Memory(m.col * CONFIG.TILE, m.row * CONFIG.TILE, m.text.slice(0, 9), m.text));
+    for (const mk of (data.markers || []))
+      this.markers.push(new HoloMarker(mk.col * CONFIG.TILE + 8, mk.row * CONFIG.TILE));
 
     Backdrop.init();
     FX.setCorruption(this.meta.corruption);
+    // BGM: solo cambia si el mood es distinto (persiste al reiniciar/respawn)
     Audio2.startMusic(this.charKey);
   }
 
@@ -192,6 +231,7 @@ class GameScene {
   }
 
   addShake(n) { this.shake = Math.min(12, this.shake + n); }
+  triggerScreenShake(intensity) { this.addShake(intensity); }
 
   meleeHit(x, y, w, h, dmg, kx) {
     const rr = { x, y, w, h };
@@ -199,7 +239,7 @@ class GameScene {
   }
 
   stackOverflow(x, y) {
-    Audio2.sfx('ult'); this.addShake(12); FX.doFlash('#ffffff', 0.85); FX.pulseGlitch(1);
+    Audio2.sfx('ult'); this.triggerScreenShake(12); FX.doFlash('#ffffff', 0.85); FX.pulseGlitch(1);
     FX.setCorruption(Math.min(1, this.meta.corruption + 0.4));
     this.particles.burst(x, y, 60, { color: C.cyan, spMax: 5, life: 1, glow: true, size: 2, grav: 0.02 });
     this.particles.burst(x, y, 40, { color: C.magenta, spMax: 6, life: 1.1, glow: true, size: 2 });
@@ -231,12 +271,18 @@ class GameScene {
   }
 
   _collectMemory(m) {
-    m.taken = true;
+    if (m.collecting || m.taken) return;
+    m.startCollect();
     Audio2.sfx('pickup');
     this.game.memories++;
     this.toast = m.text; this.toastT = 5;
     this.particles.burst(m.x + 5, m.y + 5, 18, { color: C.yellow, spMax: 2.5, life: 0.6, glow: true, size: 1 });
     FX.doFlash(C.yellow, 0.25);
+  }
+
+  _isCritical() {
+    const p = this.player;
+    return !p.dead && (p.hp <= 1 || p.hp / p.maxHp <= 0.25);
   }
 
   update(dt) {
@@ -248,14 +294,25 @@ class GameScene {
     if (this.complete) {
       this.completeT += dt;
       this.particles.update(dt);
-      if (this.completeT > 1.6) this.game.levelDone();
+      for (const m of this.memories) m.update(dt);
+      for (const mk of this.markers) mk.update(dt);
+      // tras mensaje breve: fade a negro y cambio de escena
+      if (!this._fadeStarted && this.completeT > 0.5) {
+        this._fadeStarted = true;
+        this.game.fadeOut(() => this.game.levelDone());
+      }
       return;
     }
 
     this.player.update(dt);
 
-    // respawn por muerte
+    // alarma vida critica
+    if (this._isCritical()) Audio2.startCrit();
+    else Audio2.stopCrit();
+
+    // respawn por muerte (misma escena: BGM no se reinicia)
     if (this.player.dead && this.player.deathT > 1.5) {
+      Audio2.stopCrit();
       this.player.hp = this.player.maxHp; this.player.dead = false; this.player.deathT = 0;
       this.player.x = this.player.spawnX; this.player.y = this.player.spawnY;
       this.player.vx = 0; this.player.vy = 0; this.player.invuln = 1.2;
@@ -275,26 +332,28 @@ class GameScene {
     }
     this.projectiles = this.projectiles.filter(p => !p.dead);
 
-    for (const m of this.memories) { m.update(dt); if (!m.taken && U.rectsOverlap(m.rect(), this.player.rect())) this._collectMemory(m); }
+    for (const m of this.memories) {
+      m.update(dt);
+      if (!m.taken && !m.collecting && U.rectsOverlap(m.rect(), this.player.rect())) this._collectMemory(m);
+    }
+    for (const mk of this.markers) mk.update(dt);
 
-    // peligros de tile
     const pr = this.player.rect();
     const c0 = Math.floor(pr.x / CONFIG.TILE), c1 = Math.floor((pr.x + pr.w) / CONFIG.TILE);
     const rr = Math.floor((pr.y + pr.h - 2) / CONFIG.TILE);
     for (let c = c0; c <= c1; c++) if (this.tile(c, rr) === '^') this.player.hurt(1, pr.x + pr.w / 2);
 
-    // salida
     if (this.exit && !this.complete) {
       const er = { x: this.exit.x - 4, y: this.exit.y - 8, w: 20, h: 28 };
       if (U.rectsOverlap(er, this.player.rect())) {
         this.complete = true; this.completeT = 0;
+        Audio2.stopCrit();
         Audio2.sfx('pickup'); FX.doFlash(this.meta.accent, 0.5);
       }
     }
 
     this.particles.update(dt);
 
-    // camara
     const tx = this.player.x + this.player.w / 2 - CONFIG.W / 2;
     const ty = this.player.y + this.player.h / 2 - CONFIG.H / 2;
     this.camX = U.clamp(U.lerp(this.camX, tx, 0.12), 0, this.cols * CONFIG.TILE - CONFIG.W);
@@ -339,15 +398,25 @@ class GameScene {
     }
 
     for (const m of this.memories) m.draw(ctx, camX, camY);
+    for (const mk of this.markers) mk.draw(ctx, camX, camY);
     for (const e of this.enemies) if (!e.dead) e.draw(ctx, camX, camY);
     for (const pr of this.projectiles) pr.draw(ctx, camX, camY);
     this.player.draw(ctx, camX, camY);
     this.particles.draw(ctx, camX, camY);
 
+    // overlay vida critica (pulso 0–30%)
+    if (this._isCritical()) {
+      const a = (Math.sin(this.t * 6) * 0.5 + 0.5) * 0.3;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = C.magenta;
+      ctx.fillRect(0, 0, CONFIG.W, CONFIG.H);
+      ctx.globalAlpha = 1;
+    }
+
     this._drawHUD(ctx);
 
     if (this.complete) {
-      ctx.globalAlpha = U.clamp(this.completeT, 0, 0.7); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, CONFIG.W, CONFIG.H); ctx.globalAlpha = 1;
+      ctx.globalAlpha = U.clamp(this.completeT * 1.2, 0, 0.7); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, CONFIG.W, CONFIG.H); ctx.globalAlpha = 1;
       drawTextGlow(ctx, 'SECTOR COMPLETADO', CONFIG.W / 2, CONFIG.H / 2, 12, this.meta.accent, 'center', 10);
     }
   }
@@ -365,15 +434,33 @@ class GameScene {
       px(ctx, 6, 14, 70, 4, '#10142a');
       px(ctx, 6, 14, 70 * (p.energy / p.maxEnergy), 4, p.energy >= p.maxEnergy ? C.magenta : C.cyan);
       if (p.energy >= p.maxEnergy && Math.floor(this.t * 4) % 2 === 0)
-        drawTextGlow(ctx, 'STACK OVERFLOW LISTO [I]', 82, 16, 7, C.magenta, 'left', 4);
+        drawTextGlow(ctx, 'ULT LISTO', 82, 16, 7, C.magenta, 'left', 4);
+      // Controles LORD-M (mismo estilo de teclas que Q)
+      const mKeys = [
+        { key: 'J', ready: p.shootCD <= 0, color: C.cyan },      // disparo
+        { key: 'U', ready: p.heavyTime <= 0, color: C.yellow },   // pesado
+        { key: 'I', ready: p.energy >= p.maxEnergy, color: C.magenta }, // ultimate
+        { key: 'L', ready: p.dashCD <= 0, color: C.cyan },        // dash
+      ];
+      mKeys.forEach((b, i) => {
+        const x = 6 + i * 18;
+        px(ctx, x, 21, 15, 5, '#10142a');
+        px(ctx, x, 21, 15, 5, b.ready ? b.color : '#1a1a28');
+        drawTextGlow(ctx, b.key, x + 7, 29, 6, C.white, 'center', 0);
+      });
     } else {
-      const ab = [['F', p.liquidCD, C.cyan], ['R', p.scanCD, C.neon], ['E', p.rewindCD, C.magenta]];
-      ab.forEach((a, i) => {
-        const x = 6 + i * 16;
-        const ready = a[1] <= 0;
-        px(ctx, x, 14, 13, 7, ready ? a[2] : '#222');
-        px(ctx, x, 14, 13, 7, ready ? a[2] : '#1a1a28');
-        drawTextGlow(ctx, a[0], x + 6, 18, 7, ready ? '#04050d' : '#555', 'center', 0);
+      // Barras de cooldown tipo terminal: F fase liquida (cian), R escaner, E rebobinado (magenta)
+      const bars = [
+        { key: 'F', cd: p.liquidCD, max: CONFIG.LIQUID_CD_MAX, color: C.cyan },
+        { key: 'R', cd: p.scanCD, max: CONFIG.SCAN_CD_MAX, color: C.neon },
+        { key: 'E', cd: p.rewindCD, max: CONFIG.REWIND_CD_MAX, color: C.magenta },
+      ];
+      bars.forEach((b, i) => {
+        const x = 6 + i * 24;
+        const fill = b.cd <= 0 ? 1 : U.clamp(1 - b.cd / b.max, 0, 1);
+        px(ctx, x, 14, 20, 5, '#10142a');
+        px(ctx, x, 14, 20 * fill, 5, b.color);
+        drawTextGlow(ctx, b.key, x + 10, 22, 6, fill >= 1 ? b.color : '#555', 'center', 0);
       });
     }
 

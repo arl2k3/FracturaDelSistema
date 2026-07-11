@@ -13,6 +13,8 @@ const Audio2 = {
   mood: null,
   _seqTimer: null,
   _step: 0,
+  critPlaying: false,
+  _critTimer: null,
 
   init() {
     if (this.ctx) return;
@@ -78,7 +80,7 @@ const Audio2 = {
       case 'explo':  this._noise(t, 0.7, 0.5, 400); this._osc('sawtooth', 90, t, 0.6, 0.3); break;
       case 'ult':    this._osc('sawtooth', 60, t, 1.2, 0.4); this._noise(t, 1.2, 0.5, 500);
                      for (let i = 0; i < 8; i++) this._osc('square', 200 + i * 120, t + i * 0.05, 0.3, 0.08); break;
-      case 'pickup': this._osc('triangle', 700, t, 0.1, 0.2); this._osc('triangle', 1050, t + 0.06, 0.12, 0.18); this._osc('triangle', 1400, t + 0.12, 0.14, 0.16); break;
+      case 'pickup': this._osc('square', 880, t, 0.04, 0.22); this._osc('triangle', 1200, t + 0.04, 0.08, 0.16); this._noise(t, 0.06, 0.12, 3500); break;
       case 'scan':   this._osc('sine', 500, t, 0.5, 0.12); this._osc('sine', 760, t + 0.1, 0.4, 0.1); break;
       case 'liquid': this._osc('sine', 300, t, 0.4, 0.18); this._noise(t, 0.4, 0.18, 1800); break;
       case 'rewind': for (let i = 0; i < 10; i++) this._osc('triangle', 900 - i * 70, t + i * 0.03, 0.12, 0.1); break;
@@ -86,18 +88,34 @@ const Audio2 = {
       case 'death':  this._osc('sawtooth', 200, t, 0.9, 0.3); this._osc('sawtooth', 90, t + 0.1, 0.9, 0.3); this._noise(t, 0.9, 0.3, 500); break;
       case 'select': this._osc('square', 600, t, 0.06, 0.16); break;
       case 'glitch': this._noise(t, 0.12, 0.3, 3000); break;
+      case 'crit':   this._noise(t, 0.12, 0.18, 900); this._osc('sine', 55, t, 0.18, 0.12); break;
     }
   },
 
+  /** Latido de estatica en loop (vida critica). */
+  startCrit() {
+    if (this.critPlaying || !this.ctx) return;
+    this.critPlaying = true;
+    this._critTimer = setInterval(() => {
+      if (!this.ctx || this.muted) return;
+      this.sfx('crit');
+    }, 480);
+  },
+  stopCrit() {
+    this.critPlaying = false;
+    if (this._critTimer) { clearInterval(this._critTimer); this._critTimer = null; }
+  },
+
   // ---------- Musica secuenciada ----------
+  // Persiste entre reinicios de escena si el mood no cambia (no cortar BGM al morir/respawnear).
   startMusic(mood) {
     if (!this.ctx) return;
-    if (this.mood === mood && this._seqTimer) return;
+    if (this.mood === mood && this._seqTimer) return; // ya suena: no reiniciar
     this.stopMusic();
     this.mood = mood;
     this._step = 0;
     const bpm = mood === 'M' ? 140 : 84;
-    const stepDur = 60 / bpm / 2; // semicorcheas/corcheas
+    const stepDur = 60 / bpm / 2;
     this._seqTimer = setInterval(() => this._tick(mood), stepDur * 1000);
   },
   stopMusic() {
@@ -111,18 +129,16 @@ const Audio2 = {
     const s = this._step % 16;
 
     if (mood === 'M') {
-      // Bajo agresivo (saw) + arpegio menor + percusion industrial
       const bass = [55, 55, 82.4, 55, 73.4, 55, 49, 65.4];
       const bf = bass[s % bass.length];
       this._osc('sawtooth', bf, t, 0.14, 0.22, this.musicGain);
       this._osc('sawtooth', bf * 1.005, t, 0.14, 0.16, this.musicGain);
-      if (s % 4 === 0) this._noise(t, 0.12, 0.18, 180);        // kick-ish
-      if (s % 4 === 2) this._noise(t, 0.06, 0.14, 4000);       // hat
-      if (s % 8 === 4) this._noise(t, 0.18, 0.16, 1200);       // snare
+      if (s % 4 === 0) this._noise(t, 0.12, 0.18, 180);
+      if (s % 4 === 2) this._noise(t, 0.06, 0.14, 4000);
+      if (s % 8 === 4) this._noise(t, 0.18, 0.16, 1200);
       const arp = [440, 523, 659, 880, 659, 523, 587, 440];
       this._osc('square', arp[s % arp.length], t, 0.1, 0.06, this.musicGain);
     } else {
-      // Pads atmosfericos + melodia melancolica lenta
       const pad = [196, 220, 261.6, 174.6];
       const pf = pad[Math.floor(this._step / 8) % pad.length];
       if (s % 8 === 0) {

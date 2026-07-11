@@ -12,18 +12,21 @@ const Game = {
   audioStarted: false,
   img: { M: null, Q: null },
   last: 0,
+  // Fade monitor (apagado / encendido)
+  fadeAlpha: 0,
+  fadeDir: 0,       // 1 = out, -1 = in, 0 = idle
+  fadeSpeed: 1,     // unidades por segundo (1 = 1s a full)
+  _fadeCallback: null,
+  inputLocked: false,
 
   init() {
-    // lienzo visible (capa de juego, pixel-art)
     this.display = document.getElementById('screen');
     this.dctx = this.display.getContext('2d');
     this.dctx.imageSmoothingEnabled = false;
 
-    // capa de UI/texto a resolucion completa (nitida, sin post-proceso)
     this.uiCanvas = document.getElementById('ui');
     this.uctx = this.uiCanvas.getContext('2d');
 
-    // buffers a resolucion base
     this.base = document.createElement('canvas'); this.base.width = this.W; this.base.height = this.H;
     this.bctx = this.base.getContext('2d'); this.bctx.imageSmoothingEnabled = false;
     this.fxc = document.createElement('canvas'); this.fxc.width = this.W; this.fxc.height = this.H;
@@ -33,9 +36,10 @@ const Game = {
     FX.init();
     Backdrop.init();
 
-    // imagenes de referencia (retratos / cinematicas)
     this.img.M = new Image(); this.img.M.src = 'assets/lordM.png';
     this.img.Q = new Image(); this.img.Q.src = 'assets/lordQ.png';
+    this.img.M3d = new Image(); this.img.M3d.src = encodeURI('assets/LORD M 3D.png');
+    this.img.Q3d = new Image(); this.img.Q3d.src = encodeURI('assets/LORD Q 3D.png');
 
     this.hint = document.getElementById('hint');
 
@@ -44,23 +48,69 @@ const Game = {
     requestAnimationFrame((t) => this.loop(t));
   },
 
-  setScene(s) { this.scene = s; if (s.enter) s.enter(); },
+  setScene(s) {
+    this.scene = s;
+    if (s.enter) s.enter();
+  },
+
+  /** Fundido a negro; al terminar ejecuta cb (cambio de escena). */
+  fadeOut(cb) {
+    this.fadeDir = 1;
+    this.fadeSpeed = 1 / CONFIG.FADE_DURATION;
+    this._fadeCallback = cb || null;
+    this.inputLocked = true;
+  },
+  /** Fundido desde negro al entrar en una escena. */
+  fadeIn() {
+    this.fadeAlpha = 1;
+    this.fadeDir = -1;
+    this.fadeSpeed = 1 / (CONFIG.FADE_DURATION || 1);
+    this._fadeCallback = null;
+  },
+
+  _updateFade(dt) {
+    if (this.fadeDir === 0) return;
+    const speed = this.fadeSpeed || 1;
+    this.fadeAlpha = U.clamp(this.fadeAlpha + this.fadeDir * speed * dt, 0, 1);
+    if (this.fadeDir > 0 && this.fadeAlpha >= 1) {
+      this.fadeDir = 0;
+      const cb = this._fadeCallback;
+      this._fadeCallback = null;
+      if (cb) cb();
+    } else if (this.fadeDir < 0 && this.fadeAlpha <= 0) {
+      this.fadeDir = 0;
+      this.fadeAlpha = 0;
+      this.inputLocked = false;
+    }
+  },
 
   /* ---- flujo narrativo ---- */
   beginRun() {
     this.memories = 0;
-    this.setScene(new CutsceneScene(this, STORY.intro, () => this.startLevel('M1')));
+    this.fadeOut(() => {
+      this.setScene(new CutsceneScene(this, STORY.intro, () => {
+        this.fadeOut(() => this.startLevel('M1'));
+      }));
+      this.fadeIn();
+    });
   },
-  startLevel(key) { this.curLevel = key; this.setScene(new GameScene(this, key)); },
+  startLevel(key) {
+    this.curLevel = key;
+    this.setScene(new GameScene(this, key));
+    this.fadeIn();
+  },
   levelDone() {
+    // Llamado tras fadeOut del nivel; la siguiente escena hace fadeIn
     switch (this.curLevel) {
       case 'M1':
         this.startLevel('M2');
         break;
       case 'M2': {
-        // Fin del Acto I -> Stack Overflow -> Acto II
         const pages = STORY.stackOverflow.concat(STORY.actII);
-        this.setScene(new CutsceneScene(this, pages, () => this.startLevel('Q1')));
+        this.setScene(new CutsceneScene(this, pages, () => {
+          this.fadeOut(() => this.startLevel('Q1'));
+        }));
+        this.fadeIn();
         break;
       }
       case 'Q1':
@@ -68,17 +118,23 @@ const Game = {
         break;
       case 'Q2':
       default:
-        this.setScene(new CutsceneScene(this, STORY.ending, () => this.toMenu()));
+        this.setScene(new CutsceneScene(this, STORY.ending, () => {
+          this.fadeOut(() => this.toMenu());
+        }));
+        this.fadeIn();
     }
   },
-  toMenu() { this.setScene(new MenuScene(this)); },
+  toMenu() {
+    Audio2.stopCrit();
+    this.setScene(new MenuScene(this));
+    this.fadeIn();
+  },
 
   loop(now) {
     let dt = (now - this.last) / 1000;
     this.last = now;
-    if (dt > 0.05) dt = 0.05; // clamp para evitar saltos
+    if (dt > 0.05) dt = 0.05;
 
-    // arranque de audio con el primer gesto del usuario
     if (!this.audioStarted && Input.anyKey) {
       Audio2.init(); Audio2.resume();
       this.audioStarted = true;
@@ -86,12 +142,11 @@ const Game = {
       if (this.hint) this.hint.classList.add('hidden');
     }
     if (Input.justDown('mute') && this.audioStarted) Audio2.toggleMute();
-    if (Input.justDown('back')) this.toMenu();
+    if (Input.justDown('back') && !this.inputLocked) this.toMenu();
 
-    // update
+    this._updateFade(dt);
     if (this.scene && this.scene.update) this.scene.update(dt);
 
-    // preparar capa de UI: limpiar y escalar para usar coordenadas base (320x180)
     const S = CONFIG.SCALE;
     this.uctx.setTransform(1, 0, 0, 1, 0, 0);
     this.uctx.clearRect(0, 0, this.uiCanvas.width, this.uiCanvas.height);
@@ -99,25 +154,34 @@ const Game = {
     this.uctx.imageSmoothingEnabled = true;
     this.uctx.textBaseline = 'middle';
 
-    // render mundo -> base (los textos se enrutan a la capa de UI)
     this.bctx.imageSmoothingEnabled = false;
     if (this.scene && this.scene.draw) this.scene.draw(this.bctx);
 
-    // post-proceso -> fx
     FX.render(this.base, this.fxCtx, dt);
 
-    // escalado a pantalla
     this.dctx.imageSmoothingEnabled = false;
     this.dctx.clearRect(0, 0, this.display.width, this.display.height);
     this.dctx.drawImage(this.fxc, 0, 0, this.W, this.H, 0, 0, this.display.width, this.display.height);
+
+    // overlay de fade (monitor apagado) sobre display + UI
+    if (this.fadeAlpha > 0) {
+      this.dctx.globalAlpha = this.fadeAlpha;
+      this.dctx.fillStyle = '#000';
+      this.dctx.fillRect(0, 0, this.display.width, this.display.height);
+      this.dctx.globalAlpha = 1;
+      this.uctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.uctx.globalAlpha = this.fadeAlpha;
+      this.uctx.fillStyle = '#000';
+      this.uctx.fillRect(0, 0, this.uiCanvas.width, this.uiCanvas.height);
+      this.uctx.globalAlpha = 1;
+    }
 
     Input.postUpdate();
     requestAnimationFrame((t) => this.loop(t));
   },
 };
 
-// musicMood por defecto en escenas
 MenuScene.prototype.musicMood = 'Q';
-GameScene.prototype.musicMood = undefined; // se define por charKey en enter via startMusic
+GameScene.prototype.musicMood = undefined;
 
 window.addEventListener('load', () => Game.init());

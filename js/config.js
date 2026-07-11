@@ -16,6 +16,18 @@ const CONFIG = {
   ENEMY_SPEED: 0.45,  // movimiento de los enemigos
   PROJ_SPEED: 0.45,   // velocidad de los proyectiles
   TOTAL_MEMORIES: 9,  // memorias coleccionables en total
+  // Game feel
+  COYOTE_TIME: 0.1,   // 100ms salto tras caer del borde
+  JUMP_BUFFER: 0.1,   // 100ms buffer de salto anticipado
+  HARD_LAND_VY: 6,    // umbral de shake por caida fuerte
+  INVULN_TIME: 1.5,   // iFrames al recibir daño
+  RUN_TRAIL_SPEED: 1.4,
+  FADE_DURATION: 1.0,
+  // Cooldowns Q (maximos para barras HUD)
+  LIQUID_CD_MAX: 1.6,
+  SCAN_CD_MAX: 1.2,
+  REWIND_CD_MAX: 3,
+  LIQUID_DUR: 1.1,
 };
 
 /* Paleta cyberpunk base */
